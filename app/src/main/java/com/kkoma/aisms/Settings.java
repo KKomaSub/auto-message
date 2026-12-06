@@ -23,7 +23,7 @@ final class Settings {
     private static final String ALIAS = "ai_sms_key_v1";
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
     static boolean permissions(Context c) { for (String p : SMS) if (c.checkSelfPermission(p)!=PackageManager.PERMISSION_GRANTED) return false; return true; }
-    static boolean enabled(Context c) { return prefs(c).getBoolean("enabled", false) && permissions(c) && (!notificationMode(c)||notificationAccess(c)); }
+    static boolean enabled(Context c) { return prefs(c).getBoolean("enabled", false) && permissions(c); }
     static int revision(Context c) { return prefs(c).getInt("revision",0); }
     static Set<String> contacts(Context c) { return new HashSet<>(prefs(c).getStringSet("contacts", Collections.emptySet())); }
     static int count(Context c) { return Math.max(0,Math.min(100,prefs(c).getInt("count",10))); }
@@ -68,11 +68,12 @@ final class Settings {
     static int tone(Context c){int v=prefs(c).getInt("reply_tone",1);return v>=0&&v<TONE_LABELS.length?v:1;}
     static void setTone(Context c,int tone){if(tone>=0&&tone<TONE_LABELS.length)prefs(c).edit().putInt("reply_tone",tone).apply();}
     static int minimum(Context c){return Math.max(0,Math.min(700,prefs(c).getInt("min_chars",0)));}
-    static boolean notificationMode(Context c){return prefs(c).getBoolean("notification_mode",false);}
-    static boolean notificationAccess(Context c){return android.os.Build.VERSION.SDK_INT>=30&&c.getSystemService(android.app.NotificationManager.class).isNotificationListenerAccessGranted(new android.content.ComponentName(c,MessageNotificationService.class));}
-    static synchronized void changeMode(Context c,boolean mode){
-        toggle(c,false);
-        prefs(c).edit().putBoolean("notification_mode",mode).commit();
+    // Notification-based RCS and MMS handling is always on when the user grants Android notification access.
+    static boolean notificationMode(Context c){return notificationAccess(c);}
+    static boolean notificationAccess(Context c){
+        if(android.os.Build.VERSION.SDK_INT<30)return false;
+        android.app.NotificationManager nm=c.getSystemService(android.app.NotificationManager.class);
+        return nm!=null&&nm.isNotificationListenerAccessGranted(new android.content.ComponentName(c,MessageNotificationService.class));
     }
     static synchronized void toggle(Context c, boolean b) {
         prefs(c).edit().putBoolean("enabled",b).putInt("revision",revision(c)+1).putLong("enabled_since",System.currentTimeMillis()).remove("error").commit();

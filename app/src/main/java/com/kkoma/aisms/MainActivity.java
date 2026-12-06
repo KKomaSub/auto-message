@@ -21,7 +21,7 @@ public final class MainActivity extends Activity {
     private static final int BG=0xfff3f5f9, INK=0xff17233b, SUB=0xff657189, BLUE=0xff355bea, WHITE=Color.WHITE;
     private static final int CONTACT_REQUEST=101,SMS_REQUEST=102;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private Switch toggle;private TextView state,contactsText,contactSelect;private Switch allPeople;private EditText key,count,minChars,customPrompt;private Switch notificationMode;private TextView connection;private boolean awaitingAccess=false;
+    private Switch toggle;private TextView state,contactsText,contactSelect;private Switch allPeople;private EditText key,count,minChars,customPrompt;private TextView connection;private boolean awaitingAccess=false;
     private android.os.CountDownTimer firstOpenTimer;private boolean quiet=false,keyDirty=false;private Runnable keySave=()->saveKey();
     private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->{if("error".equals(k)||"enabled".equals(k))handler.post(this::refreshState);};
     @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -69,8 +69,16 @@ public final class MainActivity extends Activity {
         promptCard.addView(customPrompt,new LinearLayout.LayoutParams(-1,-2));
         customPrompt.addTextChangedListener(watch(s->Settings.saveCustomPrompt(this,s)));
         if(Settings.tone(this)==4)applyTonePrompt(4);
-        gap(root,14);LinearLayout modeCard=card(root);LinearLayout modeLine=new LinearLayout(this);modeLine.setGravity(Gravity.CENTER_VERTICAL);modeCard.addView(modeLine,new LinearLayout.LayoutParams(-1,-2));LinearLayout modeText=new LinearLayout(this);modeText.setOrientation(LinearLayout.VERTICAL);modeLine.addView(modeText,new LinearLayout.LayoutParams(0,-2,1));modeText.addView(text("RCS · MMS 알림 연동",16,INK,true));connection=text("SMS 직접 감지",13,SUB,false);modeText.addView(connection);notificationMode=new Switch(this);notificationMode.setShowText(false);notificationMode.setContentDescription("RCS 및 MMS 알림 연동");modeLine.addView(notificationMode);
-        notificationMode.setOnCheckedChangeListener((button,checked)->{if(quiet)return;if(!checked){Settings.changeMode(this,false);refreshState();return;}quiet=true;notificationMode.setChecked(false);quiet=false;if(Build.VERSION.SDK_INT<30){notice("Android 11 이상에서 사용 가능");return;}new AlertDialog.Builder(this).setTitle("채팅+ · MMS 연동").setMessage("채팅+는 메시지 알림의 답장 기능을 이용합니다. 알림 접근을 허용하시겠습니까?").setNegativeButton("취소",null).setPositiveButton("연동",(d,w)->{if(Settings.notificationAccess(this)){Settings.changeMode(this,true);refreshState();}else{awaitingAccess=true;startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));}}).show();});connection.setOnClickListener(v->{if(Settings.notificationMode(this)&&!Settings.notificationAccess(this)){awaitingAccess=true;startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));}});
+        gap(root,14);
+        LinearLayout modeCard=card(root);
+        LinearLayout modeLine=new LinearLayout(this);modeLine.setGravity(Gravity.CENTER_VERTICAL);
+        modeCard.addView(modeLine,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout modeText=new LinearLayout(this);modeText.setOrientation(LinearLayout.VERTICAL);
+        modeLine.addView(modeText,new LinearLayout.LayoutParams(0,-2,1));
+        modeText.addView(text("채팅+ · MMS",16,INK,true));
+        connection=text("알림 접근 권한 확인 중",13,SUB,false);
+        modeText.addView(connection);
+        modeLine.setOnClickListener(v->requestNotificationAccess());
         gap(root,14);LinearLayout api=card(root);api.addView(text("Gemini API 키",16,INK,true));gap(api,12);LinearLayout keyLine=new LinearLayout(this);keyLine.setGravity(Gravity.CENTER_VERTICAL);keyLine.setBackground(shape(BG,12));api.addView(keyLine,new LinearLayout.LayoutParams(-1,dp(54)));key=new EditText(this);key.setSingleLine(true);key.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);key.setTextColor(INK);key.setTextSize(15);key.setHintTextColor(0xff8b96a8);key.setHint("API 키 입력");key.setBackgroundColor(Color.TRANSPARENT);key.setPadding(dp(13),0,dp(8),0);key.setText(Settings.key(this));key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);keyLine.addView(key,new LinearLayout.LayoutParams(0,-1,1));TextView show=action("보기");show.setPadding(dp(10),0,dp(13),0);show.setGravity(Gravity.CENTER);keyLine.addView(show,new LinearLayout.LayoutParams(-2,-1));show.setOnClickListener(v->{boolean hidden=key.getTransformationMethod() instanceof PasswordTransformationMethod;key.setTransformationMethod(hidden?null:PasswordTransformationMethod.getInstance());key.setSelection(key.length());show.setText(hidden?"숨기기":"보기");});
         key.addTextChangedListener(watch(s->{if(!keyDirty&&Settings.enabled(this))Settings.toggle(this,false);keyDirty=true;handler.removeCallbacks(keySave);handler.postDelayed(keySave,400);refreshState();}));root.requestFocus();refreshContacts();refreshState();Settings.prefs(this).registerOnSharedPreferenceChangeListener(listener);
         root.post(this::showFirstOpenNotice);
@@ -113,7 +121,10 @@ public final class MainActivity extends Activity {
         AlertDialog dialog=new AlertDialog.Builder(this)
             .setView(panel)
             .setCancelable(false)
-            .setPositiveButton("확인",(d,w)->Settings.prefs(this).edit().putBoolean("chat_plus_notice_confirmed",true).commit())
+            .setPositiveButton("확인",(d,w)->{
+                Settings.prefs(this).edit().putBoolean("chat_plus_notice_confirmed",true).commit();
+                if(Settings.enabled(this))handler.post(this::offerNotificationAccess);
+            })
             .create();
         dialog.setCanceledOnTouchOutside(false);
         dialog.setOnDismissListener(d->{if(firstOpenTimer!=null){firstOpenTimer.cancel();firstOpenTimer=null;}});
@@ -140,13 +151,41 @@ public final class MainActivity extends Activity {
     private int parseCount(){try{return Integer.parseInt(count.getText().toString());}catch(Exception e){return Settings.count(this);}}
     private void setCount(int n){n=Math.max(0,Math.min(100,n));Settings.prefs(this).edit().putInt("count",n).apply();String s=Integer.toString(n);if(!s.contentEquals(count.getText())){count.setText(s);count.setSelection(s.length());}}
     private void saveKey(){if(!keyDirty)return;handler.removeCallbacks(keySave);try{Settings.saveKey(this,key.getText().toString().trim());keyDirty=false;}catch(Exception e){Toast.makeText(this,"API 키 저장 실패",Toast.LENGTH_SHORT).show();}}
-    private void refreshState(){if(toggle==null)return;boolean enabled=Settings.enabled(this);quiet=true;toggle.setChecked(enabled);if(notificationMode!=null)notificationMode.setChecked(Settings.notificationMode(this));quiet=false;if(connection!=null)connection.setText(Settings.notificationMode(this)?(Settings.notificationAccess(this)?"SMS · 채팅+ · MMS":"알림 접근 권한 필요"):"SMS");String err=Settings.prefs(this).getString("error","");state.setText(enabled?(err.isEmpty()?(Settings.notificationMode(this)?"ON · SMS / MMS 텍스트 / 알림 대기":"ON · SMS 수신 대기"):"ON · "+err):"OFF");state.setTextColor(enabled?(err.contains("실패")||err.contains("오류")||err.contains("초과")?0xffac5b22:BLUE):SUB);}
-    private void attemptEnable(){quiet=true;toggle.setChecked(false);quiet=false;saveKey();setCount(parseCount());setMinimum(parseMinimum());if(Settings.notificationMode(this)&&!Settings.notificationAccess(this)){notice("알림 접근 권한을 허용하세요");return;}if(keyDirty||Settings.key(this).isEmpty()){notice("Gemini API 키를 입력하세요");return;}if(!Settings.allPeople(this)&&Settings.contacts(this).isEmpty()){notice("연락처를 선택하세요");return;}
+    private void refreshState(){
+        if(toggle==null)return;
+        boolean enabled=Settings.enabled(this);
+        quiet=true;toggle.setChecked(enabled);quiet=false;
+        if(connection!=null){
+            if(Build.VERSION.SDK_INT<30)connection.setText("Android 11 이상에서 알림 연동 가능");
+            else connection.setText(Settings.notificationAccess(this)?"기본 연결됨":"알림 접근 권한 허용하기 ›");
+            connection.setTextColor(Settings.notificationAccess(this)?SUB:BLUE);
+        }
+        String err=Settings.prefs(this).getString("error","");
+        state.setText(enabled?(err.isEmpty()?"ON · 문자 수신 대기":"ON · "+err):"OFF");
+        state.setTextColor(enabled?(err.contains("실패")||err.contains("오류")||err.contains("초과")?0xffac5b22:BLUE):SUB);
+    }
+    private void attemptEnable(){quiet=true;toggle.setChecked(false);quiet=false;saveKey();setCount(parseCount());setMinimum(parseMinimum());if(keyDirty||Settings.key(this).isEmpty()){notice("Gemini API 키를 입력하세요");return;}if(!Settings.allPeople(this)&&Settings.contacts(this).isEmpty()){notice("연락처를 선택하세요");return;}
         if(!Settings.prefs(this).getBoolean("consent_v12",false)){new AlertDialog.Builder(this).setTitle("자동 응답 사용").setMessage("설정한 응답 대상의 메시지가 Google Gemini API에 전송되며 AI가 자동 답장합니다. 선택한 연락처에는 미리 AI 자동 응답임을 알려 주세요. 모든 사람 모드는 모르는 상대에게 AI임을 알리도록 설정됩니다. 문자 및 API 요금이 발생할 수 있습니다.").setNegativeButton("취소",null).setPositiveButton("동의 및 계속",(d,w)->{Settings.prefs(this).edit().putBoolean("consent_v12",true).apply();permissionEnable();}).show();}else permissionEnable();}
     private void permissionEnable(){
-        if(Settings.notificationMode(this)&&!Settings.notificationAccess(this)){notice("알림 접근 권한을 허용하세요");return;}
         if(!Settings.permissions(this)){requestPermissions(Settings.SMS,SMS_REQUEST);return;}
-        Settings.toggle(this,true);refreshState();
+        Settings.toggle(this,true);
+        refreshState();
+        offerNotificationAccess();
+    }
+    private void requestNotificationAccess(){
+        if(Build.VERSION.SDK_INT<30){notice("Android 11 이상에서 사용할 수 있습니다");return;}
+        if(Settings.notificationAccess(this)){notice("채팅+ · MMS 알림 접근이 이미 허용되었습니다");return;}
+        awaitingAccess=true;
+        try{startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));}
+        catch(Exception ex){awaitingAccess=false;notice("알림 접근 설정을 열 수 없습니다");}
+    }
+    private void offerNotificationAccess(){
+        if(Build.VERSION.SDK_INT<30||Settings.notificationAccess(this)||Settings.prefs(this).getBoolean("notification_access_asked_v18",false))return;
+        Settings.prefs(this).edit().putBoolean("notification_access_asked_v18",true).apply();
+        new AlertDialog.Builder(this).setTitle("채팅+ · MMS 사용")
+            .setMessage("추가 선택 없이 기본으로 연동됩니다. 채팅+ 답장을 위해 알림 접근을 허용해 주세요. 일반 SMS는 권한 없이도 계속 작동합니다.")
+            .setNegativeButton("나중에",null)
+            .setPositiveButton("권한 허용",(d,w)->requestNotificationAccess()).show();
     }
     private void notice(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     private void chooseContacts(){if(checkSelfPermission(Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.READ_CONTACTS},CONTACT_REQUEST);return;}showContacts();}
@@ -156,8 +195,8 @@ public final class MainActivity extends Activity {
     private void showContacts(){List<Person> all=readContacts();Set<String> selected=Settings.contacts(this);Set<String> available=new HashSet<>();for(Person p:all)available.add(p.id);selected.retainAll(available);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(18),0,dp(18),0);EditText search=new EditText(this);search.setSingleLine(true);search.setHint("이름 또는 전화번호 검색");panel.addView(search,new LinearLayout.LayoutParams(-1,dp(52)));
         ListView list=new ListView(this);list.setChoiceMode(ListView.CHOICE_MODE_NONE);panel.addView(list,new LinearLayout.LayoutParams(-1,Math.min(dp(400),getResources().getDisplayMetrics().heightPixels/2)));List<Person> shown=new ArrayList<>(all);
         BaseAdapter adapter=new BaseAdapter(){public int getCount(){return shown.size();}public Object getItem(int i){return shown.get(i);}public long getItemId(int i){return i;}public View getView(int i,View convert,android.view.ViewGroup parent){Person p=shown.get(i);CheckedTextView row=new CheckedTextView(MainActivity.this);row.setText(p.name+"\n"+p.phone);row.setTextColor(INK);row.setTextSize(15);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(12),dp(8),dp(12),dp(8));row.setMinHeight(dp(62));android.util.TypedValue value=new android.util.TypedValue();getTheme().resolveAttribute(android.R.attr.listChoiceIndicatorMultiple,value,true);row.setCheckMarkDrawable(value.resourceId);row.setChecked(selected.contains(p.id));return row;}};list.setAdapter(adapter);list.setOnItemClickListener((a,v,pos,id)->{String number=shown.get(pos).id;if(!selected.add(number))selected.remove(number);adapter.notifyDataSetChanged();});search.addTextChangedListener(watch(s->{shown.clear();String q=s.trim().toLowerCase(Locale.ROOT);for(Person p:all)if((p.name+" "+p.phone+" "+p.id).toLowerCase(Locale.ROOT).contains(q))shown.add(p);adapter.notifyDataSetChanged();}));AlertDialog d=new AlertDialog.Builder(this).setTitle("연락처 선택").setView(panel).setNegativeButton("취소",null).setPositiveButton("완료",(dlg,w)->{synchronized(Settings.class){if(!selected.equals(Settings.contacts(this))){Settings.prefs(this).edit().putStringSet("contacts",new HashSet<>(selected)).putInt("revision",Settings.revision(this)+1).commit();getSystemService(android.app.job.JobScheduler.class).cancelAll();if(selected.isEmpty()&&!Settings.allPeople(this))Settings.toggle(this,false);}}refreshContacts();refreshState();}).create();d.show();d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);list.requestFocus();}
-    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==CONTACT_REQUEST){if(checkSelfPermission(Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED)showContacts();else notice("연락처 권한이 필요합니다");}if(code==SMS_REQUEST){if(Settings.permissions(this)&&(!Settings.notificationMode(this)||Settings.notificationAccess(this))){Settings.toggle(this,true);}else{Settings.toggle(this,false);notice("문자 권한이 허용되지 않았습니다");}refreshState();}}
-    @Override protected void onResume(){super.onResume();if(toggle!=null){if(awaitingAccess){awaitingAccess=false;if(Settings.notificationAccess(this))Settings.changeMode(this,true);}if(Settings.enabled(this)&&!Settings.prefs(this).getBoolean("consent_v12",false))Settings.toggle(this,false);refreshState();refreshContacts();}}
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==CONTACT_REQUEST){if(checkSelfPermission(Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED)showContacts();else notice("연락처 권한이 필요합니다");}if(code==SMS_REQUEST){if(Settings.permissions(this)){Settings.toggle(this,true);offerNotificationAccess();}else{Settings.toggle(this,false);notice("문자 권한이 허용되지 않았습니다");}refreshState();}}
+    @Override protected void onResume(){super.onResume();if(toggle!=null){if(awaitingAccess)awaitingAccess=false;if(Settings.enabled(this)&&!Settings.prefs(this).getBoolean("consent_v12",false))Settings.toggle(this,false);refreshState();refreshContacts();}}
     @Override protected void onPause(){super.onPause();if(key!=null)saveKey();if(count!=null)setCount(parseCount());if(minChars!=null)setMinimum(parseMinimum());if(customPrompt!=null)Settings.saveCustomPrompt(this,customPrompt.getText().toString());}
     @Override protected void onDestroy(){if(firstOpenTimer!=null){firstOpenTimer.cancel();firstOpenTimer=null;}Settings.prefs(this).unregisterOnSharedPreferenceChangeListener(listener);handler.removeCallbacksAndMessages(null);super.onDestroy();}
 }
