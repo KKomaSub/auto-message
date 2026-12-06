@@ -2,6 +2,11 @@ package com.kkoma.aisms;
 
 import android.Manifest;
 import android.app.*;
+import android.animation.ValueAnimator;
+import android.animation.ArgbEvaluator;
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.view.animation.DecelerateInterpolator;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -22,13 +27,15 @@ public final class MainActivity extends Activity {
     private static final int CONTACT_REQUEST=101,SMS_REQUEST=102;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Switch toggle;private TextView state,contactsText,contactSelect;private Switch allPeople;private EditText key,count,minChars,customPrompt;private TextView connection;private boolean awaitingAccess=false;
+    private ScrollView mainScroll;private LinearLayout chatMmsCard;
+    private ValueAnimator spotlightScroll,spotlightGlow;
     private android.os.CountDownTimer firstOpenTimer;private boolean quiet=false,keyDirty=false;private Runnable keySave=()->saveKey();
     private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->{if("error".equals(k)||"enabled".equals(k))handler.post(this::refreshState);};
     @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(22),dp(24),dp(22),dp(24));root.setFocusableInTouchMode(true);
         if(Build.VERSION.SDK_INT>=30)scroll.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets a=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()); android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());v.setPadding(a.left,a.top,a.right,Math.max(a.bottom,ime.bottom));return insets;});
-        scroll.addView(root,new ScrollView.LayoutParams(-1,-1));setContentView(scroll);
+        scroll.addView(root,new ScrollView.LayoutParams(-1,-1));setContentView(scroll);mainScroll=scroll;
         TextView title=text("AI 문자",32,INK,true);root.addView(title);gap(root,30);
         LinearLayout status=card(root);LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);line.setOrientation(LinearLayout.HORIZONTAL);status.addView(line,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout info=new LinearLayout(this);info.setOrientation(LinearLayout.VERTICAL);line.addView(info,new LinearLayout.LayoutParams(0,-2,1));info.addView(text("자동 응답",17,INK,true));state=text("OFF",13,SUB,false);info.addView(state);toggle=new Switch(this);toggle.setShowText(false);toggle.setContentDescription("자동 응답");line.addView(toggle);toggle.setOnCheckedChangeListener((button,checked)->{if(quiet)return;if(!checked){Settings.toggle(this,false);refreshState();}else attemptEnable();});
@@ -70,7 +77,7 @@ public final class MainActivity extends Activity {
         customPrompt.addTextChangedListener(watch(s->Settings.saveCustomPrompt(this,s)));
         if(Settings.tone(this)==4)applyTonePrompt(4);
         gap(root,14);
-        LinearLayout modeCard=card(root);
+        LinearLayout modeCard=card(root);chatMmsCard=modeCard;
         LinearLayout modeLine=new LinearLayout(this);modeLine.setGravity(Gravity.CENTER_VERTICAL);
         modeCard.addView(modeLine,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout modeText=new LinearLayout(this);modeText.setOrientation(LinearLayout.VERTICAL);
@@ -102,7 +109,11 @@ public final class MainActivity extends Activity {
         }
     }
     private void showFirstOpenNotice(){
-        if(isFinishing()||Settings.prefs(this).getBoolean("chat_plus_notice_confirmed",false))return;
+        if(isFinishing())return;
+        if(Settings.prefs(this).getBoolean("chat_plus_notice_confirmed",false)){
+            showChatMmsSpotlight();
+            return;
+        }
         LinearLayout panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(24),dp(8),dp(24),dp(10));
@@ -123,11 +134,15 @@ public final class MainActivity extends Activity {
             .setCancelable(false)
             .setPositiveButton("확인",(d,w)->{
                 Settings.prefs(this).edit().putBoolean("chat_plus_notice_confirmed",true).commit();
-                if(Settings.enabled(this))handler.post(this::offerNotificationAccess);
+                if(Settings.enabled(this))handler.postDelayed(this::offerNotificationAccess,3000L);
             })
             .create();
         dialog.setCanceledOnTouchOutside(false);
-        dialog.setOnDismissListener(d->{if(firstOpenTimer!=null){firstOpenTimer.cancel();firstOpenTimer=null;}});
+        dialog.setOnDismissListener(d->{
+            if(firstOpenTimer!=null){firstOpenTimer.cancel();firstOpenTimer=null;}
+            if(Settings.prefs(this).getBoolean("chat_plus_notice_confirmed",false))
+                handler.postDelayed(this::showChatMmsSpotlight,240L);
+        });
         dialog.show();
         final android.widget.Button confirm=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         confirm.setEnabled(false);
@@ -144,6 +159,56 @@ public final class MainActivity extends Activity {
             }
         };
         firstOpenTimer.start();
+    }
+    private void showChatMmsSpotlight(){
+        if(isFinishing()||mainScroll==null||chatMmsCard==null)return;
+        if(Settings.prefs(this).getBoolean("chat_mms_spotlight_seen_v110",false))return;
+        // Run only once, including after the first-use modal's five-second confirmation.
+        Settings.prefs(this).edit().putBoolean("chat_mms_spotlight_seen_v110",true).apply();
+        mainScroll.post(()->{
+            if(isFinishing()||chatMmsCard.getHeight()==0)return;
+            if(spotlightScroll!=null)spotlightScroll.cancel();
+            if(spotlightGlow!=null)spotlightGlow.cancel();
+            int start=mainScroll.getScrollY();
+            int max=Math.max(0,mainScroll.getChildAt(0).getHeight()-mainScroll.getHeight());
+            int centerOffset=(mainScroll.getHeight()-chatMmsCard.getHeight())/2;
+            int target=Math.max(0,Math.min(max,chatMmsCard.getTop()-centerOffset));
+            spotlightScroll=ValueAnimator.ofInt(start,target);
+            spotlightScroll.setDuration(1050L);
+            spotlightScroll.setInterpolator(new DecelerateInterpolator(1.5f));
+            spotlightScroll.addUpdateListener(a->{
+                if(!isFinishing())mainScroll.scrollTo(0,(Integer)a.getAnimatedValue());
+            });
+            spotlightScroll.start();
+
+            final GradientDrawable outline=shape(WHITE,18);
+            final ArgbEvaluator colors=new ArgbEvaluator();
+            chatMmsCard.setBackground(outline);
+            spotlightGlow=ValueAnimator.ofFloat(0f,1f,0f);
+            spotlightGlow.setStartDelay(280L);
+            spotlightGlow.setDuration(850L);
+            spotlightGlow.setRepeatCount(2);
+            spotlightGlow.setInterpolator(new DecelerateInterpolator());
+            spotlightGlow.addUpdateListener(a->{
+                float intensity=(Float)a.getAnimatedValue();
+                outline.setColor((Integer)colors.evaluate(intensity,WHITE,0xffedf2ff));
+                outline.setStroke(dp(2),Color.argb((int)(210*intensity),53,91,234));
+                chatMmsCard.setElevation(dp(2f+7f*intensity));
+                float scale=1f+0.012f*intensity;
+                chatMmsCard.setScaleX(scale);
+                chatMmsCard.setScaleY(scale);
+            });
+            spotlightGlow.addListener(new AnimatorListenerAdapter(){
+                @Override public void onAnimationEnd(Animator animation){
+                    if(chatMmsCard!=null){
+                        chatMmsCard.setBackground(shape(WHITE,18));
+                        chatMmsCard.setElevation(0);
+                        chatMmsCard.setScaleX(1f);chatMmsCard.setScaleY(1f);
+                    }
+                }
+            });
+            spotlightGlow.start();
+        });
     }
     private void paintTone(TextView[] buttons){int selected=Settings.tone(this);for(int i=0;i<buttons.length;i++){boolean on=selected==i;buttons[i].setBackground(shape(on?BLUE:BG,12));buttons[i].setTextColor(on?WHITE:INK);buttons[i].setSelected(on);}}
     private int parseMinimum(){try{return Integer.parseInt(minChars.getText().toString());}catch(Exception e){return Settings.minimum(this);}}
@@ -198,5 +263,5 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==CONTACT_REQUEST){if(checkSelfPermission(Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED)showContacts();else notice("연락처 권한이 필요합니다");}if(code==SMS_REQUEST){if(Settings.permissions(this)){Settings.toggle(this,true);offerNotificationAccess();}else{Settings.toggle(this,false);notice("문자 권한이 허용되지 않았습니다");}refreshState();}}
     @Override protected void onResume(){super.onResume();if(toggle!=null){if(awaitingAccess)awaitingAccess=false;if(Settings.enabled(this)&&!Settings.prefs(this).getBoolean("consent_v12",false))Settings.toggle(this,false);refreshState();refreshContacts();}}
     @Override protected void onPause(){super.onPause();if(key!=null)saveKey();if(count!=null)setCount(parseCount());if(minChars!=null)setMinimum(parseMinimum());if(customPrompt!=null)Settings.saveCustomPrompt(this,customPrompt.getText().toString());}
-    @Override protected void onDestroy(){if(firstOpenTimer!=null){firstOpenTimer.cancel();firstOpenTimer=null;}Settings.prefs(this).unregisterOnSharedPreferenceChangeListener(listener);handler.removeCallbacksAndMessages(null);super.onDestroy();}
+    @Override protected void onDestroy(){if(firstOpenTimer!=null){firstOpenTimer.cancel();firstOpenTimer=null;}if(spotlightScroll!=null)spotlightScroll.cancel();if(spotlightGlow!=null)spotlightGlow.cancel();Settings.prefs(this).unregisterOnSharedPreferenceChangeListener(listener);handler.removeCallbacksAndMessages(null);super.onDestroy();}
 }
