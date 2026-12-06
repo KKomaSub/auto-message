@@ -53,6 +53,7 @@ final class Settings {
         return result;
     }
     static final String[] TONE_LABELS={"코미디","일반","슬픈","진지한","풍자"};
+    static final String SATIRE_DEFAULT_PROMPT="정치인들에 대한 유머스럽고 웃긴";
     static final int MAX_CUSTOM_PROMPT=1500;
     static String customPrompt(Context c){
         String value=prefs(c).getString("custom_prompt","");

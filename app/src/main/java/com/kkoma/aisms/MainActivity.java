@@ -22,7 +22,7 @@ public final class MainActivity extends Activity {
     private static final int CONTACT_REQUEST=101,SMS_REQUEST=102;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private Switch toggle;private TextView state,contactsText,contactSelect;private Switch allPeople;private EditText key,count,minChars,customPrompt;private Switch notificationMode;private TextView connection;private boolean awaitingAccess=false;
-    private boolean quiet=false,keyDirty=false;private Runnable keySave=()->saveKey();
+    private android.os.CountDownTimer firstOpenTimer;private boolean quiet=false,keyDirty=false;private Runnable keySave=()->saveKey();
     private final SharedPreferences.OnSharedPreferenceChangeListener listener=(p,k)->{if("error".equals(k)||"enabled".equals(k))handler.post(this::refreshState);};
     @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
@@ -38,7 +38,7 @@ public final class MainActivity extends Activity {
         allPeople.setChecked(Settings.allPeople(this));
         allPeople.setOnCheckedChangeListener((button,checked)->{if(quiet)return;if(!checked){Settings.setAllPeople(this,false);refreshContacts();refreshState();return;}
             quiet=true;allPeople.setChecked(false);quiet=false;
-            new AlertDialog.Builder(this).setTitle("모든 사람에게 자동 응답").setMessage("저장되지 않은 번호의 메시지도 Gemini에 전송되고 자동 답장됩니다. 개인정보와 문자·API 요금에 유의하세요. 인증 문자와 일부 광고는 제외하며 모든 스팸을 완벽하게 차단할 수는 없습니다. 모르는 상대에게는 AI임을 알리도록 설정됩니다.").setNegativeButton("취소",null).setPositiveButton("사용",(d,w)->{Settings.setAllPeople(this,true);refreshContacts();refreshState();}).show();
+            new AlertDialog.Builder(this).setTitle("모든 사람에게 자동 응답").setMessage("미등록 번호에도 답장합니다. 메시지는 Gemini에 전송되며 요금이 발생할 수 있습니다.").setNegativeButton("취소",null).setPositiveButton("사용",(d,w)->{Settings.setAllPeople(this,true);refreshContacts();refreshState();}).show();
         });gap(contactsCard,12);LinearLayout contactLine=new LinearLayout(this);contactLine.setGravity(Gravity.CENTER_VERTICAL);contactsCard.addView(contactLine,new LinearLayout.LayoutParams(-1,-2));contactsText=text("선택된 연락처 없음",14,SUB,false);contactsText.setMaxLines(4);contactLine.addView(contactsText,new LinearLayout.LayoutParams(0,-2,1));contactSelect=action("선택  ›");contactLine.addView(contactSelect);contactLine.setOnClickListener(v->{if(!Settings.allPeople(this))chooseContacts();});contactSelect.setOnClickListener(v->{if(!Settings.allPeople(this))chooseContacts();});
         gap(root,14);LinearLayout history=card(root);history.addView(text("이전 문자 개수",16,INK,true));gap(history,12);LinearLayout numberLine=new LinearLayout(this);numberLine.setGravity(Gravity.CENTER_VERTICAL);history.addView(numberLine,new LinearLayout.LayoutParams(-1,-2));TextView less=action("−");less.setTextSize(24);less.setGravity(Gravity.CENTER);numberLine.addView(less,new LinearLayout.LayoutParams(dp(48),dp(48)));count=new EditText(this);count.setSingleLine(true);count.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);count.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});count.setTextColor(INK);count.setTextSize(20);count.setGravity(Gravity.CENTER);count.setBackground(shape(BG,12));count.setPadding(dp(8),0,dp(8),0);count.setText(Integer.toString(Settings.count(this)));numberLine.addView(count,new LinearLayout.LayoutParams(0,dp(48),1));TextView more=action("+");more.setGravity(Gravity.CENTER);more.setTextSize(24);numberLine.addView(more,new LinearLayout.LayoutParams(dp(48),dp(48)));less.setOnClickListener(v->setCount(Settings.count(this)-1));more.setOnClickListener(v->setCount(Settings.count(this)+1));count.addTextChangedListener(watch(s->{try{int n=Integer.parseInt(s);if(n>=0&&n<=100)Settings.prefs(this).edit().putInt("count",n).apply();}catch(Exception ignored){}}));count.setOnFocusChangeListener((v,f)->{if(!f)setCount(parseCount());});
         gap(root,14);LinearLayout minimumCard=card(root);minimumCard.addView(text("최소 응답 글자 수",16,INK,true));gap(minimumCard,12);
@@ -50,13 +50,12 @@ public final class MainActivity extends Activity {
         gap(root,14);LinearLayout toneCard=card(root);toneCard.addView(text("응답 성격",16,INK,true));gap(toneCard,12);
         LinearLayout toneLine=new LinearLayout(this);toneLine.setOrientation(LinearLayout.HORIZONTAL);toneCard.addView(toneLine,new LinearLayout.LayoutParams(-1,-2));
         TextView[] toneButtons=new TextView[Settings.TONE_LABELS.length];
-        for(int i=0;i<toneButtons.length;i++){final int choice=i;TextView chip=text(Settings.TONE_LABELS[i],14,INK,true);chip.setGravity(Gravity.CENTER);chip.setPadding(dp(2),0,dp(2),0);chip.setSingleLine(true);chip.setContentDescription(Settings.TONE_LABELS[i]);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1);if(i>0)lp.leftMargin=dp(5);toneLine.addView(chip,lp);toneButtons[i]=chip;chip.setOnClickListener(v->{Settings.setTone(this,choice);paintTone(toneButtons);});}
+        for(int i=0;i<toneButtons.length;i++){final int choice=i;TextView chip=text(Settings.TONE_LABELS[i],14,INK,true);chip.setGravity(Gravity.CENTER);chip.setPadding(dp(2),0,dp(2),0);chip.setSingleLine(true);chip.setContentDescription(Settings.TONE_LABELS[i]);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1);if(i>0)lp.leftMargin=dp(5);toneLine.addView(chip,lp);toneButtons[i]=chip;chip.setOnClickListener(v->{Settings.setTone(this,choice);applyTonePrompt(choice);paintTone(toneButtons);});}
         paintTone(toneButtons);
         gap(root,14);
         LinearLayout promptCard=card(root);
         promptCard.addView(text("커스텀 프롬프트",16,INK,true));gap(promptCard,8);
-        TextView promptHelp=text("응답 말투, 문장 구성, 유머 스타일을 자유롭게 지정하세요. 빈칸이면 선택한 응답 성격만 적용됩니다.",13,SUB,false);
-        promptCard.addView(promptHelp);gap(promptCard,12);
+        gap(promptCard,10);
         customPrompt=new EditText(this);
         customPrompt.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         customPrompt.setSingleLine(false);
@@ -64,15 +63,17 @@ public final class MainActivity extends Activity {
         customPrompt.setMinLines(4);customPrompt.setMaxLines(8);
         customPrompt.setFilters(new InputFilter[]{new InputFilter.LengthFilter(Settings.MAX_CUSTOM_PROMPT)});
         customPrompt.setTextSize(14);customPrompt.setTextColor(INK);customPrompt.setHintTextColor(SUB);
-        customPrompt.setHint("예: 친구와 대화하듯 재치 있게 답장해. 정치인에 대한 질문에는 과장된 음식 비유와 말장난을 섞어 풍자해. 답장은 너무 딱딱하지 않게.");
+        customPrompt.setHint("원하는 응답 방식 입력");
         customPrompt.setBackground(shape(BG,12));customPrompt.setPadding(dp(14),dp(12),dp(14),dp(12));
         customPrompt.setText(Settings.customPrompt(this));
         promptCard.addView(customPrompt,new LinearLayout.LayoutParams(-1,-2));
         customPrompt.addTextChangedListener(watch(s->Settings.saveCustomPrompt(this,s)));
+        if(Settings.tone(this)==4)applyTonePrompt(4);
         gap(root,14);LinearLayout modeCard=card(root);LinearLayout modeLine=new LinearLayout(this);modeLine.setGravity(Gravity.CENTER_VERTICAL);modeCard.addView(modeLine,new LinearLayout.LayoutParams(-1,-2));LinearLayout modeText=new LinearLayout(this);modeText.setOrientation(LinearLayout.VERTICAL);modeLine.addView(modeText,new LinearLayout.LayoutParams(0,-2,1));modeText.addView(text("RCS · MMS 알림 연동",16,INK,true));connection=text("SMS 직접 감지",13,SUB,false);modeText.addView(connection);notificationMode=new Switch(this);notificationMode.setShowText(false);notificationMode.setContentDescription("RCS 및 MMS 알림 연동");modeLine.addView(notificationMode);
-        notificationMode.setOnCheckedChangeListener((button,checked)->{if(quiet)return;if(!checked){Settings.changeMode(this,false);refreshState();return;}quiet=true;notificationMode.setChecked(false);quiet=false;if(Build.VERSION.SDK_INT<30){notice("Android 11 이상에서 사용 가능");return;}new AlertDialog.Builder(this).setTitle("메시지 알림 연동").setMessage("SMS는 알림 없이 직접 수신합니다. MMS는 메시지 앱이 저장한 텍스트를 감지하면 SMS로 답장할 수 있습니다. RCS는 메시지 앱이 알림과 답장 기능을 제공하는 경우에만 답장할 수 있습니다. 알림 접근 권한이 필요하며 사진·동영상과 단체방은 지원하지 않습니다. 상대방에게 자동 응답 사실을 알려 주세요.").setNegativeButton("취소",null).setPositiveButton("연동",(d,w)->{if(Settings.notificationAccess(this)){Settings.changeMode(this,true);refreshState();}else{awaitingAccess=true;startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));}}).show();});connection.setOnClickListener(v->{if(Settings.notificationMode(this)&&!Settings.notificationAccess(this)){awaitingAccess=true;startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));}});
+        notificationMode.setOnCheckedChangeListener((button,checked)->{if(quiet)return;if(!checked){Settings.changeMode(this,false);refreshState();return;}quiet=true;notificationMode.setChecked(false);quiet=false;if(Build.VERSION.SDK_INT<30){notice("Android 11 이상에서 사용 가능");return;}new AlertDialog.Builder(this).setTitle("채팅+ · MMS 연동").setMessage("채팅+는 메시지 알림의 답장 기능을 이용합니다. 알림 접근을 허용하시겠습니까?").setNegativeButton("취소",null).setPositiveButton("연동",(d,w)->{if(Settings.notificationAccess(this)){Settings.changeMode(this,true);refreshState();}else{awaitingAccess=true;startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));}}).show();});connection.setOnClickListener(v->{if(Settings.notificationMode(this)&&!Settings.notificationAccess(this)){awaitingAccess=true;startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));}});
         gap(root,14);LinearLayout api=card(root);api.addView(text("Gemini API 키",16,INK,true));gap(api,12);LinearLayout keyLine=new LinearLayout(this);keyLine.setGravity(Gravity.CENTER_VERTICAL);keyLine.setBackground(shape(BG,12));api.addView(keyLine,new LinearLayout.LayoutParams(-1,dp(54)));key=new EditText(this);key.setSingleLine(true);key.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);key.setTextColor(INK);key.setTextSize(15);key.setHintTextColor(0xff8b96a8);key.setHint("API 키 입력");key.setBackgroundColor(Color.TRANSPARENT);key.setPadding(dp(13),0,dp(8),0);key.setText(Settings.key(this));key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);keyLine.addView(key,new LinearLayout.LayoutParams(0,-1,1));TextView show=action("보기");show.setPadding(dp(10),0,dp(13),0);show.setGravity(Gravity.CENTER);keyLine.addView(show,new LinearLayout.LayoutParams(-2,-1));show.setOnClickListener(v->{boolean hidden=key.getTransformationMethod() instanceof PasswordTransformationMethod;key.setTransformationMethod(hidden?null:PasswordTransformationMethod.getInstance());key.setSelection(key.length());show.setText(hidden?"숨기기":"보기");});
         key.addTextChangedListener(watch(s->{if(!keyDirty&&Settings.enabled(this))Settings.toggle(this,false);keyDirty=true;handler.removeCallbacks(keySave);handler.postDelayed(keySave,400);refreshState();}));root.requestFocus();refreshContacts();refreshState();Settings.prefs(this).registerOnSharedPreferenceChangeListener(listener);
+        root.post(this::showFirstOpenNotice);
     }
     private interface Changed{void accept(String s);}
     private TextWatcher watch(Changed changed){return new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int start,int before,int count){changed.accept(s.toString());}public void afterTextChanged(Editable e){}};}
@@ -82,13 +83,64 @@ public final class MainActivity extends Activity {
     private GradientDrawable shape(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
     private LinearLayout card(LinearLayout root){LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);c.setPadding(dp(18),dp(18),dp(18),dp(18));c.setBackground(shape(WHITE,18));root.addView(c,new LinearLayout.LayoutParams(-1,-2));return c;}
     private void gap(LinearLayout l,int v){l.addView(new View(this),new LinearLayout.LayoutParams(1,dp(v)));}
+    private void applyTonePrompt(int tone){
+        if(customPrompt==null)return;
+        String current=customPrompt.getText().toString();
+        if(tone==4&&current.trim().isEmpty()){
+            customPrompt.setText(Settings.SATIRE_DEFAULT_PROMPT);
+            customPrompt.setSelection(customPrompt.length());
+        }else if(tone!=4&&Settings.SATIRE_DEFAULT_PROMPT.equals(current)){
+            customPrompt.setText("");
+        }
+    }
+    private void showFirstOpenNotice(){
+        if(isFinishing()||Settings.prefs(this).getBoolean("chat_plus_notice_confirmed",false))return;
+        LinearLayout panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(24),dp(8),dp(24),dp(10));
+        LinearLayout header=new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView blueBubble=text("●",32,BLUE,true);
+        blueBubble.setContentDescription("파란색 말풍선");
+        header.addView(blueBubble,new LinearLayout.LayoutParams(dp(38),dp(46)));
+        TextView heading=text("채팅+ 자동 응답 안내",19,INK,true);
+        header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        panel.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        gap(panel,14);
+        TextView warning=text("채팅+(파란색 말풍선)의 경우 메시지창을 나가 있어야 자동 응답이 가능합니다. 또한, 새 메시지 알림이 와도 누르지 않아야 응답이 됩니다.",16,INK,true);
+        warning.setLineSpacing(dp(5),1f);
+        panel.addView(warning,new LinearLayout.LayoutParams(-1,-2));
+        AlertDialog dialog=new AlertDialog.Builder(this)
+            .setView(panel)
+            .setCancelable(false)
+            .setPositiveButton("확인",(d,w)->Settings.prefs(this).edit().putBoolean("chat_plus_notice_confirmed",true).commit())
+            .create();
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.setOnDismissListener(d->{if(firstOpenTimer!=null){firstOpenTimer.cancel();firstOpenTimer=null;}});
+        dialog.show();
+        final android.widget.Button confirm=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        confirm.setEnabled(false);
+        confirm.setText("확인 (5초)");
+        firstOpenTimer=new CountDownTimer(5000L,1000L){
+            @Override public void onTick(long left){
+                if(!dialog.isShowing())return;
+                confirm.setText("확인 ("+Math.max(1,(left+999L)/1000L)+"초)");
+            }
+            @Override public void onFinish(){
+                if(!dialog.isShowing())return;
+                confirm.setEnabled(true);
+                confirm.setText("확인");
+            }
+        };
+        firstOpenTimer.start();
+    }
     private void paintTone(TextView[] buttons){int selected=Settings.tone(this);for(int i=0;i<buttons.length;i++){boolean on=selected==i;buttons[i].setBackground(shape(on?BLUE:BG,12));buttons[i].setTextColor(on?WHITE:INK);buttons[i].setSelected(on);}}
     private int parseMinimum(){try{return Integer.parseInt(minChars.getText().toString());}catch(Exception e){return Settings.minimum(this);}}
     private void setMinimum(int n){n=Math.max(0,Math.min(700,n));Settings.prefs(this).edit().putInt("min_chars",n).apply();String s=Integer.toString(n);if(!s.contentEquals(minChars.getText())){minChars.setText(s);minChars.setSelection(s.length());}}
     private int parseCount(){try{return Integer.parseInt(count.getText().toString());}catch(Exception e){return Settings.count(this);}}
     private void setCount(int n){n=Math.max(0,Math.min(100,n));Settings.prefs(this).edit().putInt("count",n).apply();String s=Integer.toString(n);if(!s.contentEquals(count.getText())){count.setText(s);count.setSelection(s.length());}}
     private void saveKey(){if(!keyDirty)return;handler.removeCallbacks(keySave);try{Settings.saveKey(this,key.getText().toString().trim());keyDirty=false;}catch(Exception e){Toast.makeText(this,"API 키 저장 실패",Toast.LENGTH_SHORT).show();}}
-    private void refreshState(){if(toggle==null)return;boolean enabled=Settings.enabled(this);quiet=true;toggle.setChecked(enabled);if(notificationMode!=null)notificationMode.setChecked(Settings.notificationMode(this));quiet=false;if(connection!=null)connection.setText(Settings.notificationMode(this)?(Settings.notificationAccess(this)?"SMS 직접 감지 + MMS 텍스트 / RCS 알림":"알림 접근 권한 필요"):"일반 SMS 모드");String err=Settings.prefs(this).getString("error","");state.setText(enabled?(err.isEmpty()?(Settings.notificationMode(this)?"ON · SMS / MMS 텍스트 / 알림 대기":"ON · SMS 수신 대기"):"ON · "+err):"OFF");state.setTextColor(enabled?(err.contains("실패")||err.contains("오류")||err.contains("초과")?0xffac5b22:BLUE):SUB);}
+    private void refreshState(){if(toggle==null)return;boolean enabled=Settings.enabled(this);quiet=true;toggle.setChecked(enabled);if(notificationMode!=null)notificationMode.setChecked(Settings.notificationMode(this));quiet=false;if(connection!=null)connection.setText(Settings.notificationMode(this)?(Settings.notificationAccess(this)?"SMS · 채팅+ · MMS":"알림 접근 권한 필요"):"SMS");String err=Settings.prefs(this).getString("error","");state.setText(enabled?(err.isEmpty()?(Settings.notificationMode(this)?"ON · SMS / MMS 텍스트 / 알림 대기":"ON · SMS 수신 대기"):"ON · "+err):"OFF");state.setTextColor(enabled?(err.contains("실패")||err.contains("오류")||err.contains("초과")?0xffac5b22:BLUE):SUB);}
     private void attemptEnable(){quiet=true;toggle.setChecked(false);quiet=false;saveKey();setCount(parseCount());setMinimum(parseMinimum());if(Settings.notificationMode(this)&&!Settings.notificationAccess(this)){notice("알림 접근 권한을 허용하세요");return;}if(keyDirty||Settings.key(this).isEmpty()){notice("Gemini API 키를 입력하세요");return;}if(!Settings.allPeople(this)&&Settings.contacts(this).isEmpty()){notice("연락처를 선택하세요");return;}
         if(!Settings.prefs(this).getBoolean("consent_v12",false)){new AlertDialog.Builder(this).setTitle("자동 응답 사용").setMessage("설정한 응답 대상의 메시지가 Google Gemini API에 전송되며 AI가 자동 답장합니다. 선택한 연락처에는 미리 AI 자동 응답임을 알려 주세요. 모든 사람 모드는 모르는 상대에게 AI임을 알리도록 설정됩니다. 문자 및 API 요금이 발생할 수 있습니다.").setNegativeButton("취소",null).setPositiveButton("동의 및 계속",(d,w)->{Settings.prefs(this).edit().putBoolean("consent_v12",true).apply();permissionEnable();}).show();}else permissionEnable();}
     private void permissionEnable(){
@@ -107,5 +159,5 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==CONTACT_REQUEST){if(checkSelfPermission(Manifest.permission.READ_CONTACTS)==PackageManager.PERMISSION_GRANTED)showContacts();else notice("연락처 권한이 필요합니다");}if(code==SMS_REQUEST){if(Settings.permissions(this)&&(!Settings.notificationMode(this)||Settings.notificationAccess(this))){Settings.toggle(this,true);}else{Settings.toggle(this,false);notice("문자 권한이 허용되지 않았습니다");}refreshState();}}
     @Override protected void onResume(){super.onResume();if(toggle!=null){if(awaitingAccess){awaitingAccess=false;if(Settings.notificationAccess(this))Settings.changeMode(this,true);}if(Settings.enabled(this)&&!Settings.prefs(this).getBoolean("consent_v12",false))Settings.toggle(this,false);refreshState();refreshContacts();}}
     @Override protected void onPause(){super.onPause();if(key!=null)saveKey();if(count!=null)setCount(parseCount());if(minChars!=null)setMinimum(parseMinimum());if(customPrompt!=null)Settings.saveCustomPrompt(this,customPrompt.getText().toString());}
-    @Override protected void onDestroy(){Settings.prefs(this).unregisterOnSharedPreferenceChangeListener(listener);handler.removeCallbacksAndMessages(null);super.onDestroy();}
+    @Override protected void onDestroy(){if(firstOpenTimer!=null){firstOpenTimer.cancel();firstOpenTimer=null;}Settings.prefs(this).unregisterOnSharedPreferenceChangeListener(listener);handler.removeCallbacksAndMessages(null);super.onDestroy();}
 }
