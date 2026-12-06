@@ -28,7 +28,7 @@ public final class ReplyJob extends JobService {
         if(!allowed(e,run))return;
         Settings.error(this,"Gemini 응답 생성 중");
         if(!Settings.safeMessage(message))return;
-        String answer=Gemini.ask(key,Settings.safeHistory(history),message,Settings.minimum(this),Settings.tone(this),!Settings.contacts(this).contains(e.getString("number","")));
+        String answer=Gemini.ask(key,Settings.safeHistory(history),message,Settings.minimum(this),Settings.tone(this),!Settings.contacts(this).contains(e.getString("number","")),Settings.customPrompt(this));
         if(answer.trim().isEmpty()){Settings.error(this,"AI 응답 없음");return;}
         if(!allowed(e,run))return;
         String text=answer.trim();

@@ -52,7 +52,18 @@ final class Settings {
         for(int i=0;i<input.length();i++){org.json.JSONObject row=input.optJSONObject(i);if(row!=null&&safeMessage(row.optString("text")))result.put(row);}
         return result;
     }
-    static final String[] TONE_LABELS={"코미디","일반","슬픈","진지한"};
+    static final String[] TONE_LABELS={"코미디","일반","슬픈","진지한","풍자"};
+    static final int MAX_CUSTOM_PROMPT=1500;
+    static String customPrompt(Context c){
+        String value=prefs(c).getString("custom_prompt","");
+        if(value==null)return "";
+        return value.length()<=MAX_CUSTOM_PROMPT?value:value.substring(0,MAX_CUSTOM_PROMPT);
+    }
+    static void saveCustomPrompt(Context c,String value){
+        if(value==null)value="";
+        if(value.length()>MAX_CUSTOM_PROMPT)value=value.substring(0,MAX_CUSTOM_PROMPT);
+        prefs(c).edit().putString("custom_prompt",value).apply();
+    }
     static int tone(Context c){int v=prefs(c).getInt("reply_tone",1);return v>=0&&v<TONE_LABELS.length?v:1;}
     static void setTone(Context c,int tone){if(tone>=0&&tone<TONE_LABELS.length)prefs(c).edit().putInt("reply_tone",tone).apply();}
     static int minimum(Context c){return Math.max(0,Math.min(700,prefs(c).getInt("min_chars",0)));}
