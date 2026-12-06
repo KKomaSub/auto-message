@@ -32,7 +32,16 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           accept-android-sdk-licenses: 'true'
       - name: Build release APK
-        run: gradle --no-daemon :app:assembleRelease
+        shell: bash
+        env:
+          DEFAULT_GEMINI_API_KEY: ${{ secrets.DEFAULT_GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DEFAULT_GEMINI_API_KEY}" ]]; then
+            echo "::error::Please configure repository Actions secret DEFAULT_GEMINI_API_KEY to build the personalized APK."
+            exit 1
+          fi
+          gradle --no-daemon :app:assembleRelease
       - name: Align, sign and verify APK
         shell: bash
         env:

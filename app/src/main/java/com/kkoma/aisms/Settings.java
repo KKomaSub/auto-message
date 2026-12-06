@@ -102,11 +102,24 @@ final class Settings {
         KeyGenerator kg=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
         kg.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());return kg.generateKey();
     }
+    // Populate a fresh install once; never overwrite an existing or deliberately cleared key.
+    static synchronized void preloadBundledKey(Context c){
+        SharedPreferences p=prefs(c);
+        if(p.getBoolean("api_key_user_chosen",false))return;
+        if(p.contains("key")){
+            p.edit().putBoolean("api_key_user_chosen",true).apply();
+            return;
+        }
+        String initial=BuildConfig.DEFAULT_GEMINI_API_KEY;
+        if(initial==null||initial.trim().isEmpty())return;
+        try{saveKey(c,initial.trim());}
+        catch(Exception e){error(c,"기본 API 키 저장 실패");}
+    }
     static synchronized void saveKey(Context c,String key) throws Exception {
-        if(key.isEmpty()){prefs(c).edit().remove("key").commit();return;}
+        if(key.isEmpty()){prefs(c).edit().remove("key").putBoolean("api_key_user_chosen",true).commit();return;}
         Cipher ci=Cipher.getInstance("AES/GCM/NoPadding");ci.init(Cipher.ENCRYPT_MODE,secret());
         byte[] encrypted=ci.doFinal(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        prefs(c).edit().putString("key",Base64.encodeToString(ci.getIV(),Base64.NO_WRAP)+":"+Base64.encodeToString(encrypted,Base64.NO_WRAP)).commit();
+        prefs(c).edit().putString("key",Base64.encodeToString(ci.getIV(),Base64.NO_WRAP)+":"+Base64.encodeToString(encrypted,Base64.NO_WRAP)).putBoolean("api_key_user_chosen",true).commit();
     }
     static synchronized String key(Context c) {
         String val=prefs(c).getString("key","");if(val.isEmpty())return "";
